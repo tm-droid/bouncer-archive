@@ -7,4 +7,5 @@ left its live database. Updated every three hours.
 
 - `idx/years.json`: `{year: {month: count}}`
 - `idx/m/YYYY-MM.json`: `[id, date, format, gender, team1, team2, result, series, venue]`, newest first
+- `idx/players.json`: `{players: [[cricbuzzId, name, latest side]]}`, everyone on a finished match's scorecard
 - `m/<id>.json`: one match; `final` once it has ended and settled
