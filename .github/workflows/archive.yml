@@ -1,0 +1,90 @@
+# Adds every finished match to the archive site, every three hours.
+#
+# This file is published to `.github/workflows/archive.yml` of the PUBLIC repo
+# `tm-droid/bouncer-archive` by `publish-archiver.yml` in the app repo, together with the archiver.
+# Edit it there, in `appwrite/tools/archive/`, never here: the next publish replaces this repo's
+# `main`.
+#
+# It runs here, not in the app repo, because it moved in October 2026, while that repo was private and
+# its Actions minutes were billed. Both repos are public now, so both run free.
+#
+# The site is the `gh-pages` branch, appended to, never rebuilt: its source is pruned from Appwrite.
+#
+# Required secret: APPWRITE_API_KEY, a key with only `rows.read` and `files.read`.
+#
+# The read watermark lives in the site, so a run whose push fails re-reads every row since the last
+# good push. Once the last publish is 12 h old, a run first pushes a small marker (`recovery.json`),
+# which also proves the push works, then makes one capped read. It gets one such attempt a day and
+# recovers from an outage by itself. To read at once, without the cap: `gh workflow run archive.yml -f
+# catch_up=true`.
+
+name: Archive matches
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      catch_up:
+        description: Read even though the last publish is stale (after fixing a failed push)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          path: site
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Test
+        run: npm test
+
+      - name: Claim a recovery attempt if the site is stale
+        id: claim
+        if: ${{ !inputs.catch_up }}
+        run: |
+          set -euo pipefail
+          node claim.mjs site
+          cd site
+          if [ -z "$(git status --porcelain recovery.json)" ]; then exit 0; fi
+          git add recovery.json
+          git -c user.name="bouncer-archive" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Recovery attempt $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q origin gh-pages
+
+      - name: Archive
+        env:
+          APPWRITE_ENDPOINT: https://sgp.cloud.appwrite.io/v1
+          APPWRITE_PROJECT_ID: 6a02f7f3000e6e100b19
+          APPWRITE_API_KEY: ${{ secrets.APPWRITE_API_KEY }}
+          ARCHIVE_CATCH_UP: ${{ (inputs.catch_up || steps.claim.outputs.mode == 'recover') && '1' || '' }}
+          ARCHIVE_MAX_ROWS: ${{ steps.claim.outputs.max_rows || '60000' }}
+        run: node archive.mjs site
+
+      - name: Publish
+        working-directory: site
+        run: |
+          set -euo pipefail
+          git add -A
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git -c user.name="bouncer-archive" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Archive $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q origin gh-pages
